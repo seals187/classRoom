@@ -1,5 +1,5 @@
 // Auftrag teilen (QR-Code): öffentlicher Link, Bilder, Rechte, Ablauf, neuer Link, Beenden, Screenshots.
-const { open, session, check, done, BASE } = require('./lib.cjs');
+const { open, session, check, done, until, BASE } = require('./lib.cjs');
 const HOME = BASE + '/';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,14 +86,19 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await pub.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
 
   // Angemeldeter Schüler sieht die öffentliche Seite auch (ohne Kopfband)
-  // Live-Aktualisierung: Admin ändert Titel, Seite lädt nach 30 s nach
+  // Live-Aktualisierung: Admin ändert Titel, Seite lädt nach 30 s nach. Im Test läuft der 30-s-Takt der
+  // Seite als 1-s-Takt (nur Intervalle von genau 30 000 ms), damit nicht eine halbe Minute gewartet wird.
+  await pub.evaluateOnNewDocument(() => {
+    const original = window.setInterval;
+    window.setInterval = (fn, ms, ...args) => original(fn, ms === 30000 ? 1000 : ms, ...args);
+  });
   await admin.api('/api/assignment', 'PUT', { title: 'Geschichte – Das Römische Reich (neu)', html: '<p>Lest den Text und beantwortet die Fragen.</p><ol><li>Seite 42 lesen<br>Notizen machen</li><li>Fragen 1–5 beantworten</li></ol>', images: [img.id] });
   await pub.goto(BASE + '/a/' + code);
   const share2 = await admin.api('/api/share');
   check('Bearbeiten behält den Link', share2.data.find((s) => s.teacherId === 1)?.code === code);
   await admin.api('/api/assignment', 'PUT', { title: 'Live geändert', html: '<p>Neu</p>', images: [img.id] });
-  await wait(32000);
-  check('Öffentliche Seite aktualisiert sich nach 30 s', (await pub.evaluate(() => document.body.innerText)).includes('Live geändert'));
+  const live = await until(pub, () => document.body.innerText.includes('Live geändert'));
+  check('Öffentliche Seite aktualisiert sich im 30-s-Takt', live);
 
   // Neuer Link
   const s2 = await admin.api('/api/share', 'PUT', { renew: true });

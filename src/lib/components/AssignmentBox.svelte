@@ -8,6 +8,7 @@
 	import { decorateAssignment, nextLevel, showStepProgress } from '#lib/assignment-display.js';
 	import Icon from './Icon.svelte';
 	import EditorToolbar from './EditorToolbar.svelte';
+	import { withoutGaps } from '#lib/editor.js';
 	import GoalsFromAssignment from './GoalsFromAssignment.svelte';
 	import AssignmentTransfer from './AssignmentTransfer.svelte';
 	import ShareAssignment from './ShareAssignment.svelte';
@@ -214,7 +215,7 @@
 		saving = true;
 		error = '';
 		try {
-			const body = { title, html: editorEl?.innerHTML ?? '', images, classIds, date };
+			const body = { title, html: withoutGaps(editorEl?.innerHTML ?? ''), images, classIds, date };
 			if (assignment.id) {
 				await api(`/api/assignments/${assignment.id}`, 'PUT', body);
 				await invalidateAll();

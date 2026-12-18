@@ -2,6 +2,19 @@
 
 Alle wichtigen Änderungen an classRoom. Die Versionen folgen [Semantic Versioning](https://semver.org/lang/de/); das Docker-Image gibt es jeweils unter `ghcr.io/seals187/classroom:<version>`.
 
+## [0.4.9] – 2026-12-18
+
+### Neu
+- **Bausteine bearbeiten:** Rechtsklick (am Tablet langes Drücken) auf einen eingefügten Baustein öffnet ein kleines Menü: Minuten einer Zeitangabe ändern, Sozialform wechseln, Art eines Kastens wechseln (Material, Tipp, Wichtig), Adresse eines Videos ändern und bei allen **Löschen**. Alles lässt sich mit ↶ bzw. Strg+Z rückgängig machen
+- **Eigene Sozialform:** Neben einzeln, zu zweit und Gruppe gibt es „Eigene…“ für freien Text, z. B. „Teamarbeit“ – beim Einfügen und im Menü
+
+### Behoben
+- Zeitangabe, Sozialform und Profi lassen sich mit **Backspace** (Cursor dahinter) bzw. **Entf** (Cursor davor) als Ganzes löschen. Auch hinter einer Marke am Zeilenende kann man jetzt klicken; ein Klick auf die Marke setzt den Cursor dahinter
+- Backspace am Anfang eines Kastens mit Text löst den Kasten nicht mehr auf (der Text rutschte bisher in den Absatz davor)
+
+### Intern
+- `scripts/test.sh` prüft zusätzlich den Build; die E2E-Tests (`e2e/run.sh`) laufen parallel und schreiben pro Skript ein Log – alle Skripte in rund 2 statt über 10 Minuten
+
 ## [0.4.8] – 2026-11-24
 
 ### Geändert
@@ -282,6 +295,7 @@ Erste Version.
 - Konfiguration über `.env`, Installation per Docker Compose
 - Dependabot und Release-Workflow (Docker-Image für amd64/arm64 nach ghcr.io)
 
+[0.4.9]: https://github.com/seals187/classRoom/compare/v0.4.8...v0.4.9
 [0.4.8]: https://github.com/seals187/classRoom/compare/v0.4.7...v0.4.8
 [0.4.7]: https://github.com/seals187/classRoom/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/seals187/classRoom/compare/v0.4.5...v0.4.6

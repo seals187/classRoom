@@ -541,23 +541,146 @@ export function insertBadge(root, kind, text) {
 	const sel = document.getSelection();
 	if (!sel?.rangeCount || !root.contains(sel.getRangeAt(0).startContainer)) {
 		root.append(span);
+		padBadges(root);
 		return;
 	}
 	const range = sel.getRangeAt(0);
 	range.collapse(false);
 	range.insertNode(span);
-	// Cursor hinter das Badge.
-	const after = document.createRange();
-	after.setStartAfter(span);
-	after.collapse(true);
-	sel.removeAllRanges();
-	sel.addRange(after);
+	padBadges(root);
+	caretAfter(span);
 }
 
 /** Beim Laden in den Editor: Badges und Videos nicht bearbeitbar (das Attribut wird beim Speichern entfernt). @param {HTMLElement} root */
 export function prepareEditable(root) {
 	for (const el of root.querySelectorAll('.badge, .video')) /** @type {HTMLElement} */ (el).contentEditable = 'false';
+	padBadges(root);
 }
+
+// --- Badges bearbeiten und löschen ---
+
+/**
+ * Unsichtbarer Platzhalter neben einem Badge am Zeilenrand: Ohne Text daneben kann der Browser den Cursor
+ * nicht hinter (bzw. vor) das Badge setzen. Wird beim Speichern entfernt (`withoutGaps`).
+ */
+export const CARET_GAP = '\u200b';
+
+/** @param {Node | null} n */
+const isText = (n) => n?.nodeType === Node.TEXT_NODE;
+
+/** Textknoten, der nur aus Platzhaltern besteht (oder leer ist). @param {Node | null} n */
+const isGap = (n) => isText(n) && !(n?.textContent ?? '').replaceAll(CARET_GAP, '');
+
+/** @param {Node | null} n @returns {n is HTMLElement} */
+const isBadge = (n) => n?.nodeType === Node.ELEMENT_NODE && /** @type {Element} */ (n).classList.contains('badge');
+
+/** Neben jedes Badge ohne Text daneben einen Platzhalter setzen. @param {HTMLElement} root */
+export function padBadges(root) {
+	const doc = root.ownerDocument;
+	for (const badge of root.querySelectorAll('.badge')) {
+		const next = badge.nextSibling;
+		if (!isText(next) || !next?.textContent) badge.after(doc.createTextNode(CARET_GAP));
+		const prev = badge.previousSibling;
+		if (!prev || (!isText(prev) && !isBadge(prev))) badge.before(doc.createTextNode(CARET_GAP));
+	}
+}
+
+/** HTML des Editors ohne Platzhalter (zum Speichern). @param {string} html */
+export const withoutGaps = (html) => html.replaceAll(CARET_GAP, '');
+
+/** Cursor direkt hinter ein Badge (in den Text danach). @param {Element} badge */
+export function caretAfter(badge) {
+	const range = document.createRange();
+	const next = badge.nextSibling;
+	if (next && isText(next)) range.setStart(next, isGap(next) ? (next.textContent ?? '').length : 0);
+	else range.setStartAfter(badge);
+	range.collapse(true);
+	const sel = document.getSelection();
+	sel?.removeAllRanges();
+	sel?.addRange(range);
+}
+
+/**
+ * Badge direkt vor (Backspace) bzw. hinter (Entf) dem Cursor – Platzhalter zählen nicht.
+ * @param {HTMLElement} root @param {boolean} backward
+ * @returns {HTMLElement | null}
+ */
+export function badgeAtCaret(root, backward) {
+	const sel = document.getSelection();
+	if (!sel?.rangeCount || !sel.isCollapsed) return null;
+	const node = sel.anchorNode;
+	const offset = sel.anchorOffset;
+	if (!node || !root.contains(node)) return null;
+	const inside = closestIn(node, '.badge', root);
+	if (inside) return /** @type {HTMLElement} */ (inside);
+	/** @type {Node | null} */
+	let n;
+	if (isText(node)) {
+		const text = node.textContent ?? '';
+		if ((backward ? text.slice(0, offset) : text.slice(offset)).replaceAll(CARET_GAP, '')) return null;
+		n = backward ? node.previousSibling : node.nextSibling;
+	} else {
+		n = node.childNodes[backward ? offset - 1 : offset] ?? null;
+	}
+	while (n && isGap(n)) n = backward ? n.previousSibling : n.nextSibling;
+	return isBadge(n) ? n : null;
+}
+
+/** Badge samt Platzhaltern entfernen, Cursor an seine Stelle. @param {HTMLElement} root @param {Element} badge */
+export function removeBadge(root, badge) {
+	const parent = /** @type {Node} */ (badge.parentNode);
+	const prev = badge.previousSibling;
+	const next = badge.nextSibling;
+	badge.remove();
+	if (prev && isGap(prev) && !isBadge(prev.previousSibling)) prev.remove();
+	if (next && isGap(next)) next.remove();
+	// Ein Leerzeichen am Ende der Zeile würde der Browser beim Weitertippen verschlucken.
+	if (prev?.isConnected && isText(prev) && !next?.isConnected && prev.textContent?.endsWith(' '))
+		prev.textContent = prev.textContent.slice(0, -1) + '\xa0';
+	const range = document.createRange();
+	if (!parent.firstChild) {
+		parent.appendChild(document.createElement('br'));
+		range.setStart(parent, 0);
+	} else if (prev?.isConnected && isText(prev)) range.setStart(prev, (prev.textContent ?? '').length);
+	else if (next?.isConnected) range.setStartBefore(next);
+	else range.setStart(parent, parent.childNodes.length);
+	range.collapse(true);
+	const sel = document.getSelection();
+	sel?.removeAllRanges();
+	sel?.addRange(range);
+	padBadges(root);
+}
+
+/** Kasten, Video oder Linie entfernen; Cursor in den Absatz danach (bzw. davor). @param {HTMLElement} root @param {Element} el */
+export function removeBlock(root, el) {
+	const near = el.nextElementSibling ?? el.previousElementSibling;
+	el.remove();
+	if (near) return caretInto(near);
+	const p = document.createElement('p');
+	p.append(document.createElement('br'));
+	root.append(p);
+	caretInto(p);
+}
+
+/** Art eines Kastens wechseln (Material, Tipp, Wichtig). @param {Element} box @param {keyof typeof BOXES} kind */
+export function setBoxKind(box, kind) {
+	box.className = `box ${kind}`;
+}
+
+/** Was ein Baustein im Editor ist (für das Rechtsklick-Menü), oder null. @param {Element} el */
+export function blockKind(el) {
+	if (el.classList.contains('badge')) {
+		for (const kind of /** @type {(keyof typeof BADGES)[]} */ (Object.keys(BADGES))) if (el.classList.contains(kind)) return kind;
+		return null;
+	}
+	if (el.classList.contains('box')) return 'box';
+	if (el.classList.contains('video')) return 'video';
+	if (el.nodeName === 'HR') return 'rule';
+	return null;
+}
+
+/** Minuten aus dem Text eines Zeit-Badges („10 min“). @param {string} text */
+export const badgeMinutes = (text) => Number(text.match(/\d+/)?.[0]) || 10;
 
 /**
  * Enter/Backspace an Kästen und Unterlisten:
@@ -612,6 +735,14 @@ export function handleBlockKeys(root, e) {
 		box.replaceWith(p);
 		caretInto(p);
 		return true;
+	}
+	// Backspace ganz am Anfang eines Kastens mit Text: nichts tun (der Browser würde den Text in den Absatz
+	// davor ziehen und den Kasten auflösen). Löschen geht über das Rechtsklick-Menü.
+	if (e.key === 'Backspace') {
+		const before = document.createRange();
+		before.setStart(box, 0);
+		before.setEnd(/** @type {Node} */ (sel.anchorNode), sel.anchorOffset);
+		if (!before.toString().replaceAll(CARET_GAP, '') && !before.cloneContents().querySelector('img, .badge')) return true;
 	}
 	return false;
 }

@@ -1,8 +1,10 @@
 # E2E-Tests (Puppeteer im Docker)
 
-Kein lokales Node nötig. `run.sh` baut das Image `classroom-test`, startet es als Wegwerf-Container `cr-t` auf
-Port 3001 (Lehrkraft `test` / `testtest123`) und führt die Skripte im Image `ghcr.io/puppeteer/puppeteer` aus.
-Screenshots landen in `e2e/out/` (nicht im Git).
+Kein lokales Node nötig. `run.sh` baut das Image `classroom-test` und verteilt die Skripte auf 4 Arbeiter
+(`JOBS=…`). Jeder Arbeiter hat einen Puppeteer-Container und startet für jedes Skript eine frische App
+(Wegwerf-Container `cr-t<N>` auf Port 300N, Lehrkraft `test` / `testtest123`). Screenshots und die volle Ausgabe
+jedes Skripts (`<skript>.log`) landen in `e2e/out/` (nicht im Git); bei einem Fehler zeigt `run.sh` die
+FAIL-Zeilen, das Ende des Logs und seinen Pfad.
 
 ```bash
 e2e/run.sh                      # alle Regressionen
@@ -10,10 +12,14 @@ e2e/run.sh share actas          # einzelne Skripte
 e2e/run.sh --upgrade stepkeys-upgrade ghcr.io/seals187/classroom:0.4.7
 ```
 
+**Dauer:** Image bauen ≈ 1 min; alle Skripte ≈ 2 min, ein einzelnes 5–40 s. Bei einer Änderung erst die
+betroffenen Skripte laufen lassen (`NO_BUILD=1`, wenn das Image schon aktuell ist); alle vor einem Release.
+
 Neues Skript: `lib.cjs` nutzen – `session(browser, user, pw)` liefert eine Seite mit eigenem Login und
 `page.api(url, method, body)`, `page.load(path)`, `page.clock(minuten)` (Uhrzeit aus dem Browser; Node im
-Container läuft in UTC). Ergebnis mit `check(name, ok, detail)` und am Ende `done()` („ALLE OK“). Ein neues
-Regressionsskript in `ALL` in `run.sh` eintragen.
+Container läuft in UTC). Auf Änderungen gezielt warten mit `until(page, () => …)` statt fester Pausen.
+Ergebnis mit `check(name, ok, detail)` und am Ende `done()` („ALLE OK“). Ein neues Regressionsskript in `ALL`
+in `run.sh` eintragen (nach Dauer einsortiert, längste zuerst).
 
 | Skript | Prüft |
 | --- | --- |
@@ -30,6 +36,7 @@ Regressionsskript in `ALL` in `run.sh` eintragen.
 | actas | „Anmelden als …“ |
 | auftraege | Mehrere Aufträge: Übersicht, Zeigen, Kopieren, Archiv, Weitergeben |
 | editor | Werkzeugleiste: Listen, Tabellen, Bausteine, Rückgängig |
+| bausteine | Bausteine bearbeiten: Rechtsklick-Menü (ändern, löschen), Backspace/Entf an Marken, eigene Sozialform |
 | selfclass | Klassenwahl ohne Stunde, Selbstlernen pro Klasse / alle |
 | stepkeys | Schritt-Schlüssel: Fortschritt bleibt nach Textänderung, `/api/lesson` |
 | *-upgrade | `seed` auf alter Version, `check` auf neuer (classes: 0.3.7, auftraege: 0.4.4, stepkeys: 0.4.7) |

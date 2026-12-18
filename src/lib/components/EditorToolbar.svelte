@@ -6,7 +6,11 @@
 		CELL_COLORS,
 		History,
 		anchorIn,
+		badgeAtCaret,
+		badgeMinutes,
+		blockKind,
 		blockTypeAt,
+		caretAfter,
 		cellAt,
 		closestIn,
 		colorCells,
@@ -20,7 +24,11 @@
 		listTypeOf,
 		moveCell,
 		outdent,
+		padBadges,
 		prepareEditable,
+		removeBadge,
+		removeBlock,
+		setBoxKind,
 		setListType,
 		tableAction,
 		youtubeId
@@ -71,6 +79,9 @@
 	]);
 
 	const SOCIAL = ['einzeln', 'zu zweit', 'Gruppe'];
+	/** Eintrag für eine eigene Sozialform (freier Text) */
+	const SOCIAL_CUSTOM = 'Eigene…';
+	const BOX_KINDS = BLOCKS.filter((b) => b.key in BOXES);
 
 	/** @type {['addRow' | 'addCol' | 'delRow' | 'delCol', string][]} */
 	const TABLE_ACTIONS = [
@@ -241,33 +252,181 @@
 		if (key === 'rule') return run(() => insertRule(root));
 		if (key === 'profi') return run(() => insertBadge(root, 'profi', 'Profi'));
 		if (key === 'time') {
-			const value = await askText({ title: 'Zeitangabe', message: 'Wie viele Minuten?', value: '10', confirmLabel: 'Einfügen' });
-			const minutes = Number(value?.replace(',', '.').trim());
-			if (!value) return restore();
-			if (!(minutes > 0 && minutes <= 600)) return onError('Bitte eine Zahl von Minuten eingeben, z. B. 10.');
-			return run(() => insertBadge(root, 'time', `${Math.round(minutes)} min`));
+			const text = await askMinutes(10, 'Einfügen');
+			if (text) run(() => insertBadge(root, 'time', text));
+			return;
 		}
 		if (key === 'video') {
-			const value = await askText({
-				title: 'Video einfügen',
-				message: 'Adresse des YouTube-Videos:',
-				placeholder: 'https://www.youtube.com/watch?v=…',
-				confirmLabel: 'Einfügen'
-			});
-			if (!value) return restore();
-			const id = youtubeId(value);
-			if (!id) return onError('Das ist keine YouTube-Adresse.');
-			return run(() => insertVideo(root, id));
+			const id = await askVideo('', 'Einfügen');
+			if (id) run(() => insertVideo(root, id));
 		}
 	}
 
 	/** @param {string} text */
-	function insertSocial(text) {
+	async function insertSocial(text) {
 		if (!editor) return;
 		const root = editor;
 		close();
 		takeSlash();
-		run(() => insertBadge(root, 'social', text));
+		const value = text === SOCIAL_CUSTOM ? await askSocial('', 'Einfügen') : text;
+		if (value) run(() => insertBadge(root, 'social', value));
+	}
+
+	/**
+	 * Minuten für ein Zeit-Badge abfragen → Text („10 min“) oder null (abgebrochen / ungültig).
+	 * @param {number} minutes @param {string} confirmLabel
+	 */
+	async function askMinutes(minutes, confirmLabel) {
+		const value = await askText({ title: 'Zeitangabe', message: 'Wie viele Minuten?', value: String(minutes), confirmLabel });
+		if (!value) return restore(), null;
+		const n = Number(value.replace(',', '.').trim());
+		if (!(n > 0 && n <= 600)) return onError('Bitte eine Zahl von Minuten eingeben, z. B. 10.'), null;
+		return `${Math.round(n)} min`;
+	}
+
+	/** Eigene Sozialform abfragen → Text oder null. @param {string} value @param {string} confirmLabel */
+	async function askSocial(value, confirmLabel) {
+		const text = (
+			await askText({ title: 'Sozialform', message: 'Wie arbeiten die Schüler?', value, placeholder: 'z. B. Teamarbeit', confirmLabel })
+		)
+			?.replace(/\s+/g, ' ')
+			.trim()
+			.slice(0, 40);
+		if (!text) return restore(), null;
+		return text;
+	}
+
+	/** YouTube-Adresse abfragen → Video-ID oder null. @param {string} value @param {string} confirmLabel */
+	async function askVideo(value, confirmLabel) {
+		const url = await askText({
+			title: 'Video',
+			message: 'Adresse des YouTube-Videos:',
+			value,
+			placeholder: 'https://www.youtube.com/watch?v=…',
+			confirmLabel
+		});
+		if (!url) return restore(), null;
+		const id = youtubeId(url);
+		if (!id) return onError('Das ist keine YouTube-Adresse.'), null;
+		return id;
+	}
+
+	// --- Menü an einem eingefügten Baustein (Rechtsklick bzw. langes Drücken) ---
+
+	/** @typedef {NonNullable<ReturnType<typeof blockKind>>} PieceKind */
+	/** @type {{ x: number, y: number, el: HTMLElement, kind: PieceKind, text: string } | null} */
+	let piece = $state(null);
+	/** @type {HTMLDivElement | undefined} */
+	let pieceEl = $state();
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let pressTimer;
+
+	/** Baustein unter dem Mauszeiger bzw. Finger. @param {EventTarget | null} target */
+	function pieceAt(target) {
+		if (!editor || !(target instanceof Element)) return null;
+		const el = /** @type {HTMLElement | null} */ (closestIn(target, '.badge, .box, .video, hr', editor));
+		const kind = el ? blockKind(el) : null;
+		return el && kind ? { el, kind } : null;
+	}
+
+	/** @param {number} x @param {number} y @param {{ el: HTMLElement, kind: PieceKind }} found */
+	function openPiece(x, y, found) {
+		close();
+		slash = null;
+		piece = { x, y, ...found, text: found.el.textContent ?? '' };
+		tick().then(() => {
+			if (!piece || !pieceEl) return;
+			const r = pieceEl.getBoundingClientRect();
+			if (r.right > window.innerWidth - 8) piece.x = Math.max(8, window.innerWidth - r.width - 8);
+			if (r.bottom > window.innerHeight - 8) piece.y = Math.max(8, y - r.height - 16);
+		});
+	}
+
+	/** @param {MouseEvent} e */
+	function onContextMenu(e) {
+		const found = pieceAt(e.target);
+		if (!found) return;
+		// Markierter Text in einem Kasten: normales Menü des Browsers (Kopieren usw.).
+		const sel = document.getSelection();
+		if (found.kind === 'box' && sel && !sel.isCollapsed && found.el.contains(sel.anchorNode)) return;
+		e.preventDefault();
+		openPiece(e.clientX, e.clientY + 4, found);
+	}
+
+	/** @param {TouchEvent} e */
+	function onTouchStart(e) {
+		clearTimeout(pressTimer);
+		const found = pieceAt(e.target);
+		const t = e.touches[0];
+		if (!found || !t || e.touches.length > 1) return;
+		pressTimer = setTimeout(() => openPiece(t.clientX, t.clientY + 16, found), 500);
+	}
+
+	const cancelPress = () => clearTimeout(pressTimer);
+
+	/** Klick auf ein Badge: Cursor dahinter (sonst landet er je nach Browser irgendwo). @param {MouseEvent} e */
+	function onMouseDown(e) {
+		if (e.button !== 0 || !editor || !(e.target instanceof Element)) return;
+		const badge = closestIn(e.target, '.badge', editor);
+		if (!badge) return;
+		e.preventDefault();
+		editor.focus();
+		caretAfter(badge);
+		refresh();
+	}
+
+	/**
+	 * Änderung am Baustein ausführen (mit Rückgängig), falls er noch im Editor ist.
+	 * @param {HTMLElement} el @param {() => void} change
+	 */
+	function changePiece(el, change) {
+		piece = null;
+		if (el.isConnected) run(change);
+	}
+
+	/** @param {NonNullable<typeof piece>} p */
+	function deletePiece({ el }) {
+		const root = editor;
+		if (root) changePiece(el, () => (el.classList.contains('badge') ? removeBadge(root, el) : removeBlock(root, el)));
+	}
+
+	/** @param {HTMLElement} el @param {string} text */
+	function setBadgeText(el, text) {
+		changePiece(el, () => {
+			el.textContent = text;
+			caretAfter(el);
+		});
+	}
+
+	/** @param {HTMLElement} el @param {string} key */
+	function setBox(el, key) {
+		const kind = /** @type {keyof typeof BOXES} */ (key);
+		changePiece(el, () => setBoxKind(el, kind));
+	}
+
+	/** @param {NonNullable<typeof piece>} p */
+	async function changeTime({ el, text }) {
+		piece = null;
+		const value = await askMinutes(badgeMinutes(text), 'Ändern');
+		if (value) setBadgeText(el, value);
+	}
+
+	/** @param {NonNullable<typeof piece>} p */
+	async function changeSocialCustom({ el, text }) {
+		piece = null;
+		const value = await askSocial(SOCIAL.includes(text) ? '' : text, 'Ändern');
+		if (value) setBadgeText(el, value);
+	}
+
+	/** @param {NonNullable<typeof piece>} p */
+	async function changeVideo({ el }) {
+		piece = null;
+		const id = await askVideo(`https://youtu.be/${el.dataset.yt ?? ''}`, 'Ändern');
+		if (id)
+			changePiece(el, () => {
+				el.dataset.yt = id;
+				el.textContent = `youtu.be/${id}`;
+			});
 	}
 
 	/** Das getippte „/“ wieder entfernen, bevor der Baustein eingefügt wird. */
@@ -291,6 +450,13 @@
 		if (!editor) return;
 		const root = editor;
 		const mod = e.ctrlKey || e.metaKey;
+		if (piece) {
+			piece = null;
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				return;
+			}
+		}
 		if (slash) {
 			const items = slashItems();
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -334,6 +500,19 @@
 			refresh();
 			return;
 		}
+		// Badge direkt vor (Backspace) bzw. hinter (Entf) dem Cursor: als Ganzes löschen.
+		if ((e.key === 'Backspace' || e.key === 'Delete') && !mod && !e.altKey) {
+			const badge = badgeAtCaret(root, e.key === 'Backspace');
+			if (badge) {
+				e.preventDefault();
+				history?.flush();
+				removeBadge(root, badge);
+				history?.record();
+				updateUndo();
+				refresh();
+				return;
+			}
+		}
 		if (e.key === 'Enter' || e.key === 'Backspace') {
 			history?.flush();
 			if (handleBlockKeys(root, e)) {
@@ -359,6 +538,8 @@
 		const e = /** @type {InputEvent} */ (event);
 		history?.schedule();
 		updateUndo();
+		// Nach dem Löschen von Text neben einem Badge: Platz für den Cursor wiederherstellen.
+		if (editor && e.inputType?.startsWith('delete')) padBadges(editor);
 		if (e.inputType !== 'insertText' || e.data !== '/') return;
 		// „/“ am Zeilenanfang oder nach einem Leerzeichen öffnet das Baustein-Menü.
 		const sel = document.getSelection();
@@ -411,7 +592,7 @@
 		/** @type {{ key: string, social?: string }[]} */
 		const items = [];
 		for (const b of BLOCKS) {
-			if (b.key === 'social') for (const s of SOCIAL) items.push({ key: 'social', social: s });
+			if (b.key === 'social') for (const s of [...SOCIAL, SOCIAL_CUSTOM]) items.push({ key: 'social', social: s });
 			else items.push({ key: b.key });
 		}
 		return items;
@@ -424,11 +605,13 @@
 			if (t.closest('.rt-menu, .rt-pop')) return;
 			close();
 			slash = null;
+			piece = null;
 			if (!editor?.contains(t)) tableBar = null;
 		};
 		const onScroll = () => {
 			placeSlash();
 			placeTableBar();
+			piece = null;
 		};
 		window.addEventListener('mousedown', onDown);
 		window.addEventListener('resize', onScroll);
@@ -445,16 +628,25 @@
 		const scroll = () => {
 			placeSlash();
 			placeTableBar();
+			piece = null;
 		};
-		el.addEventListener('keydown', onKeydown);
-		el.addEventListener('beforeinput', onBeforeInput);
-		el.addEventListener('input', onInput);
-		el.addEventListener('scroll', scroll);
+		/** @type {[string, (e: any) => void][]} */
+		const listeners = [
+			['keydown', onKeydown],
+			['beforeinput', onBeforeInput],
+			['input', onInput],
+			['scroll', scroll],
+			['contextmenu', onContextMenu],
+			['mousedown', onMouseDown],
+			['touchstart', onTouchStart],
+			['touchmove', cancelPress],
+			['touchend', cancelPress],
+			['touchcancel', cancelPress]
+		];
+		for (const [type, fn] of listeners) el.addEventListener(type, fn, type.startsWith('touch') ? { passive: true } : undefined);
 		return () => {
-			el.removeEventListener('keydown', onKeydown);
-			el.removeEventListener('beforeinput', onBeforeInput);
-			el.removeEventListener('input', onInput);
-			el.removeEventListener('scroll', scroll);
+			for (const [type, fn] of listeners) el.removeEventListener(type, fn);
+			cancelPress();
 		};
 	});
 
@@ -640,7 +832,7 @@
 		</button>
 		{#if b.key === 'social' && (socialOpen || highlight >= 0)}
 			<div class="sub-items">
-				{#each SOCIAL as s, j (s)}
+				{#each [...SOCIAL, SOCIAL_CUSTOM] as s, j (s)}
 					<button class="item row small" class:on={highlight === index + j} role="menuitem" onclick={() => insertSocial(s)}>{s}</button>
 				{/each}
 			</div>
@@ -660,6 +852,42 @@
 		onmousedown={keepFocus}
 	>
 		{@render blockMenu(slashIndex)}
+	</div>
+{/if}
+
+{#if piece}
+	{@const p = piece}
+	<div
+		class="rt-pop piece-bar"
+		role="toolbar"
+		aria-label="Baustein bearbeiten"
+		tabindex="-1"
+		style:left="{p.x}px"
+		style:top="{p.y}px"
+		bind:this={pieceEl}
+		onmousedown={keepFocus}
+	>
+		{#if p.kind === 'time'}
+			<button onclick={() => changeTime(p)}>⏱ Minuten ändern…</button>
+		{:else if p.kind === 'social'}
+			{#each SOCIAL as s (s)}
+				<button class:on={p.text === s} onclick={() => setBadgeText(p.el, s)}>{s}</button>
+			{/each}
+			<button class:on={!SOCIAL.includes(p.text)} onclick={() => changeSocialCustom(p)}
+				>{SOCIAL.includes(p.text) ? SOCIAL_CUSTOM : `${p.text} ✎`}</button
+			>
+		{:else if p.kind === 'box'}
+			{#each BOX_KINDS as b (b.key)}
+				<button
+					class:on={p.el.classList.contains(b.key)}
+					onclick={() => setBox(p.el, b.key)}
+					>{b.icon} {b.label}</button
+				>
+			{/each}
+		{:else if p.kind === 'video'}
+			<button onclick={() => changeVideo(p)}>▶ Adresse ändern…</button>
+		{/if}
+		<button class="del" onclick={() => deletePiece(p)}>🗑 Löschen</button>
 	</div>
 {/if}
 
@@ -1033,7 +1261,8 @@
 	}
 
 	/* Kleine Leiste unter einer Tabelle */
-	.table-bar {
+	.table-bar,
+	.piece-bar {
 		position: fixed;
 		z-index: 25;
 		display: flex;
@@ -1046,7 +1275,8 @@
 		box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
 	}
 
-	.table-bar button {
+	.table-bar button,
+	.piece-bar button {
 		height: 28px;
 		padding: 0 9px;
 		border: 1px solid transparent;
@@ -1057,14 +1287,26 @@
 		white-space: nowrap;
 	}
 
-	.table-bar button:hover {
+	.table-bar button:hover,
+	.piece-bar button:hover {
 		border-color: var(--border);
 	}
 
-	.table-bar button.on {
+	.table-bar button.on,
+	.piece-bar button.on {
 		border-color: var(--accent);
 		background: var(--accent-soft);
 		color: var(--accent);
+	}
+
+	/* Löschen etwas abgesetzt, damit man es nicht aus Versehen trifft */
+	.piece-bar button.del:not(:first-child) {
+		margin-left: 6px;
+	}
+
+	.piece-bar button.del:hover {
+		border-color: var(--danger, #d63c3c);
+		color: var(--danger, #d63c3c);
 	}
 
 	.cell-colors {

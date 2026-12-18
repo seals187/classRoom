@@ -1,5 +1,6 @@
 const puppeteer = require('puppeteer');
-const BASE = 'http://host.docker.internal:3001';
+// run.sh setzt BASE je Arbeiter (Port 3001…300N).
+const BASE = process.env.BASE || 'http://host.docker.internal:3001';
 
 async function open() {
   return puppeteer.launch({ args: ['--no-sandbox'] });
@@ -53,4 +54,11 @@ function check(name, ok, detail = '') {
 }
 const done = () => { console.log(failures ? `${failures} FEHLER` : 'ALLE OK'); };
 
-module.exports = { open, session, check, done, BASE };
+/**
+ * Gezielt warten statt fester Pause: bis fn(...args) im Browser wahr ist → true, nach timeout ms → false.
+ * Beispiel: check('Titel neu', await until(page, () => document.title.includes('neu')));
+ */
+const until = (page, fn, { timeout = 5000, args = [] } = {}) =>
+  page.waitForFunction(fn, { timeout, polling: 50 }, ...args).then(() => true, () => false);
+
+module.exports = { open, session, check, done, until, BASE };
